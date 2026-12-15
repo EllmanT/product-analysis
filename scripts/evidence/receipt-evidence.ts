@@ -250,7 +250,7 @@ export async function lookupZimra(qrUrl: string, opts: { tries?: number; waitMs?
     try {
       const res = await fetch(qrUrl, { redirect: "follow", signal: AbortSignal.timeout(20_000) });
       const t = strip(await res.text());
-      if (/Invoice is valid/i.test(t)) {
+      if (/(Invoice|Credit note) is valid/i.test(t)) {
         const total = Number((field(t, "INVOICE TOTAL AMOUNT") ?? "").replace(/,/g, ""));
         return {
           state: "valid",

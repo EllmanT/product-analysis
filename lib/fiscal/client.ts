@@ -17,6 +17,8 @@ export interface ServiceReceiptRequest {
   receiptType?: "FiscalInvoice" | "CreditNote";
   currency: string;
   taxInclusive?: boolean;
+  /** Default Receipt48 (till slip). InvoiceA4 for an A4 invoice. */
+  printForm?: "Receipt48" | "InvoiceA4";
   lines: { name: string; unitPrice: string; quantity: number | string; taxPercent: number | null; hsCode?: string }[];
   payments: { moneyType: string; amount: string }[];
   buyer?: Record<string, unknown>;

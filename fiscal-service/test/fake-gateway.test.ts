@@ -119,6 +119,70 @@ describe("fake gateway reproduces the real gateway's behaviour", { skip: !have }
     assert.equal(gw.receipts(1008).length, 1);
   });
 
+  it("declares the print form: Receipt48 by default, InvoiceA4 when asked, and the signature does not change", async () => {
+    const b = makeDeviceBundle(1011);
+    const fd = await setup(gw, b);
+    await fd.openDay();
+    await new Promise((r) => setTimeout(r, 1100));
+    const when = new Date();
+    const slip = await fd.signReceipt({ currency: "USD", invoiceNo: "PF-1", receiptDate: when, lines: [line()], payments: pay(10) });
+    const a4 = await fd.signReceipt({ currency: "USD", invoiceNo: "PF-1", receiptDate: when, receiptPrintForm: "InvoiceA4", lines: [line()], payments: pay(10) });
+    assert.equal(slip.receipt.receiptPrintForm, "Receipt48");
+    assert.equal(a4.receipt.receiptPrintForm, "InvoiceA4");
+    assert.equal(a4.receipt.receiptDeviceSignature.signature, slip.receipt.receiptDeviceSignature.signature, "print form is not part of the signed string");
+    await fd.applyPrepared(a4);
+    const sent = await fd.submitPrepared(a4);
+    assert.deepEqual(sent.response.validationErrors, []);
+  });
+
+  it("credits a tax-exclusive A4 invoice with standard, zero-rated and exempt lines in full, ZWG too", async () => {
+    const b = makeDeviceBundle(1012);
+    const fd = await setup(gw, b);
+    await fd.openDay();
+    await new Promise((r) => setTimeout(r, 1100));
+    const three = (sign: 1 | -1) => [
+      { name: "TEST VATABLE", price: cents(sign < 0 ? "-10.00" : "10.00"), quantity: 5, taxId: 517, taxPercent: 15.5 as number | null, hsCode: "99001000" },
+      { name: "TEST NON VATABLE", price: cents(sign < 0 ? "-10.00" : "10.00"), quantity: 5, taxId: 2, taxPercent: 0 as number | null, hsCode: "99001000" },
+      { name: "TEST EXEMPT", price: cents(sign < 0 ? "-10.00" : "10.00"), quantity: 5, taxId: 1, taxPercent: null as number | null, hsCode: "99001000" },
+    ];
+    for (const currency of ["USD", "ZWG"]) {
+      const inv = await fd.submitReceipt({ currency, invoiceNo: `CN-${currency}-I`, linesTaxInclusive: false, receiptPrintForm: "InvoiceA4", lines: three(1), payments: [{ moneyType: "Cash" as const, amount: cents("157.75") }] });
+      assert.deepEqual(inv.response.validationErrors, []);
+      const cn = await fd.submitReceipt({
+        receiptType: "CreditNote", currency, invoiceNo: `CN-${currency}-C`, linesTaxInclusive: false, receiptPrintForm: "InvoiceA4", notes: "WRONG GOODS",
+        creditDebitNote: { deviceID: b.deviceId, receiptGlobalNo: inv.receipt.receiptGlobalNo, fiscalDayNo: 1 },
+        lines: three(-1), payments: [{ moneyType: "Cash" as const, amount: cents("-157.75") }],
+      });
+      assert.deepEqual(cn.response.validationErrors, [], currency);
+      assert.equal(cn.receipt.receiptTotal, -157.75);
+    }
+    await fd.closeDay();
+    assert.equal((await settle(fd)).fiscalDayStatus, "FiscalDayClosed");
+  });
+
+  it("takes an invoice, a debit note and a credit note per currency with three tax kinds, and closes the day", async () => {
+    const b = makeDeviceBundle(1013);
+    const fd = await setup(gw, b);
+    await fd.openDay();
+    await new Promise((r) => setTimeout(r, 1100));
+    const three = (sign: 1 | -1) => [
+      { name: "TEST VATABLE", price: cents(sign < 0 ? "-10.00" : "10.00"), quantity: 5, taxId: 517, taxPercent: 15.5 as number | null, hsCode: "99001000" },
+      { name: "TEST NON VATABLE", price: cents(sign < 0 ? "-10.00" : "10.00"), quantity: 5, taxId: 2, taxPercent: 0 as number | null, hsCode: "99001000" },
+      { name: "TEST EXEMPT", price: cents(sign < 0 ? "-10.00" : "10.00"), quantity: 5, taxId: 1, taxPercent: null as number | null, hsCode: "99001000" },
+    ];
+    for (const currency of ["USD", "ZWG"]) {
+      const common = { currency, linesTaxInclusive: false, receiptPrintForm: "InvoiceA4" as const };
+      const inv = await fd.submitReceipt({ ...common, invoiceNo: `DN-${currency}-I`, lines: three(1), payments: [{ moneyType: "Cash" as const, amount: cents("157.75") }] });
+      const creditDebitNote = { deviceID: b.deviceId, receiptGlobalNo: inv.receipt.receiptGlobalNo, fiscalDayNo: 1 };
+      const dn = await fd.submitReceipt({ ...common, receiptType: "DebitNote", invoiceNo: `DN-${currency}-D`, notes: "UNDERCHARGED", creditDebitNote, lines: three(1), payments: [{ moneyType: "Cash" as const, amount: cents("157.75") }] });
+      const cn = await fd.submitReceipt({ ...common, receiptType: "CreditNote", invoiceNo: `DN-${currency}-C`, notes: "WRONG GOODS", creditDebitNote, lines: three(-1), payments: [{ moneyType: "Cash" as const, amount: cents("-157.75") }] });
+      for (const r of [inv, dn, cn]) assert.deepEqual(r.response.validationErrors, [], currency);
+      assert.equal(dn.receipt.receiptTotal, 157.75);
+    }
+    await fd.closeDay();
+    assert.equal((await settle(fd)).fiscalDayStatus, "FiscalDayClosed");
+  });
+
   it("a signature made with the wrong key is Red (RCPT010)", async () => {
     const b = makeDeviceBundle(1009);
     const other = makeDeviceBundle(1010);

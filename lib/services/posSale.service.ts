@@ -291,6 +291,16 @@ export async function createPosSale(input: CreatePosSaleInput): Promise<IPosSale
     if (named && !b!.email?.trim() && !b!.phone?.trim()) {
       throw new PosError("A customer on a fiscal invoice needs an email address or a phone number. Add one, or clear the customer details for a cash sale.", 422, "BUYER_CONTACT_REQUIRED");
     }
+    // The fiscal service refuses these permanently, after the customer has left with a slip, so catch them here.
+    if (named) {
+      const tin = b!.tin?.trim() ?? "";
+      const vat = b!.vatNumber?.trim() ?? "";
+      if (!b!.registerName?.trim() || !tin) {
+        throw new PosError("A customer on a fiscal invoice needs both a name and a TIN. Add the missing one, or clear the customer details for a cash sale.", 422, "BUYER_INCOMPLETE");
+      }
+      if (!/^\d{10}$/.test(tin)) throw new PosError("The customer's TIN must be 10 digits.", 422, "BUYER_TIN_INVALID");
+      if (vat && !/^\d{9}$/.test(vat)) throw new PosError("The customer's VAT number must be 9 digits.", 422, "BUYER_VAT_INVALID");
+    }
   }
 
   const taxPercent = branch.pos.taxPercent;

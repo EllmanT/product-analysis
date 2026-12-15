@@ -46,7 +46,7 @@ export const GRANTABLE: PermissionDef[] = [...PAGE_PERMISSIONS, ...ACTION_PERMIS
 export const GRANTABLE_KEYS = new Set(GRANTABLE.map((p) => p.key));
 
 /** Admin-only pages that are not on the menu (the old Central device page now only redirects to Fiscal devices). They have no switch; only an admin opens them. */
-const ADMIN_ONLY_PAGES = ["/admin/quotations", "/admin/invoices", "/exchange-rates", "/homepage", "/download-centre", "/access", "/fiscal-settings"];
+const ADMIN_ONLY_PAGES = ["/admin/quotations", "/admin/invoices", "/exchange-rates", "/homepage", "/download-centre", "/access", "/fiscal-settings", "/zimra-test"];
 
 /** Every address that is protected by a permission, longest first so the most specific one wins. */
 const PROTECTED_PAGES = [...PAGE_PERMISSIONS.map((p) => p.key), ...ADMIN_ONLY_PAGES].sort((a, b) => b.length - a.length);

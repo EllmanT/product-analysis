@@ -50,7 +50,8 @@ export interface EngineOptions {
   /**
    * ZIMRA needs each receipt dated strictly after the previous one, to the second, so one device can number at
    * most one receipt a second without its dates running ahead of the clock. A burst may run ahead by this much
-   * (ZIMRA flags dates more than 5 minutes ahead); beyond it new sales wait, then are told the device is busy.
+   * (measured on the ZIMRA test system 2026-12-15: a receipt dated about 60 s or more ahead of ZIMRA's clock is accepted
+   * with a Yellow RCPT031 warning, so keep this well under 60 s); beyond it new sales wait, then are told the device is busy.
    */
   maxDateDriftMs: number;
   /** How long a sale waits for the date drift to ease before it is told the device is busy. */
@@ -69,7 +70,7 @@ export const DEFAULT_ENGINE_OPTIONS: EngineOptions = {
   closePollMs: 500,
   closePollTimeoutMs: 60_000,
   leaseMs: 15_000,
-  maxDateDriftMs: 120_000,
+  maxDateDriftMs: 45_000,
   busyWaitMs: 20_000,
 };
 
@@ -470,6 +471,7 @@ export class DeviceEngine {
         currency: req.currency,
         invoiceNo: req.invoiceNo,
         linesTaxInclusive: req.taxInclusive ?? true,
+        receiptPrintForm: req.printForm,
         lines: req.lines.map((l) => ({
           name: l.name,
           price: cents(l.unitPrice),

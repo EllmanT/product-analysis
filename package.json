@@ -32,6 +32,7 @@
     "stress:app": "npx tsx scripts/stress-app.ts",
     "test:fiscal-alerts": "npx tsx scripts/test-fiscal-alerts.ts",
     "test:vat": "npx tsx scripts/test-vat.ts",
+    "test:zimra-test": "npx tsx scripts/test-zimra-test-invoice.ts",
     "test:despatch-lines": "npx tsx scripts/test-despatch-lines.ts",
     "test:despatch-pairing": "npx tsx scripts/test-despatch-pairing.ts",
     "test:despatch-import": "npx tsx scripts/test-despatch-import.ts",
@@ -55,7 +56,9 @@
     "test:clock-skew": "npx tsx scripts/test-clock-skew.ts",
     "check:guards": "node scripts/check-api-guards.mjs",
     "verify:ui": "node scripts/verify-ui.cjs",
-    "acceptance": "npx tsx scripts/acceptance-run.ts"
+    "acceptance": "npx tsx scripts/acceptance-run.ts",
+    "stress:central": "npx tsx scripts/central-device-stress.ts",
+    "test:slip-checks": "npx tsx scripts/test-slip-checks.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.97.1",

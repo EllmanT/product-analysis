@@ -56,6 +56,8 @@ export interface ReceiptInput {
   payments: { moneyType: MoneyType; amount: number | Money }[];
   linesTaxInclusive?: boolean;
   receiptDate?: Date;
+  /** How the receipt is printed: the 48-column till slip (default) or an A4 invoice. Not part of the signed string. */
+  receiptPrintForm?: "Receipt48" | "InvoiceA4";
   notes?: string;
   buyer?: Receipt["buyerData"];
   /** Required for CreditNote/DebitNote: reference to the original receipt. */
@@ -538,7 +540,7 @@ export class FiscalDevice {
         paymentAmount: centsToAmount(amountToCents(p.amount, `payments[${i}].amount`)),
       })),
       receiptTotal,
-      receiptPrintForm: "Receipt48",
+      receiptPrintForm: input.receiptPrintForm ?? "Receipt48",
     };
 
     const canonical = receiptSigningString(

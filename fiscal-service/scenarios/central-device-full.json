@@ -1,0 +1,73 @@
+{
+  "name": "central-device-full",
+  "seed": 2026,
+  "zimraId": 39568,
+  "branches": [
+    {
+      "name": "Harare CBD",
+      "tills": 4,
+      "address": "12 Jason Moyo Avenue, Harare",
+      "phone": "+263242700100",
+      "email": "harare@client.example",
+      "footerLines": [
+        "Harare CBD: goods once sold are not returnable",
+        "Thank you for shopping with us"
+      ]
+    },
+    {
+      "name": "Bulawayo Main",
+      "tills": 3,
+      "address": "45 Fife Street, Bulawayo",
+      "phone": "+263292800200",
+      "email": "bulawayo@client.example",
+      "footerLines": [
+        "Bulawayo Main: open Mon-Sat 8am-5pm"
+      ]
+    },
+    {
+      "name": "Gweru Depot",
+      "tills": 3,
+      "address": "7 Main Street, Gweru",
+      "phone": "+263254300300",
+      "email": "gweru@client.example",
+      "footerLines": [
+        "Gweru Depot: bulk orders welcome"
+      ],
+      "taxInclusive": false
+    },
+    {
+      "name": "Mutare Branch",
+      "tills": 2,
+      "address": "9 Herbert Chitepo Street, Mutare",
+      "phone": "+263202400400",
+      "email": "mutare@client.example",
+      "footerLines": [
+        "Mutare Branch: VAT included in all prices"
+      ]
+    },
+    {
+      "name": "Masvingo Shop",
+      "tills": 2,
+      "address": "3 Hughes Street, Masvingo",
+      "phone": "+263392500500",
+      "email": "masvingo@client.example",
+      "footerLines": [
+        "Masvingo Shop: thank you"
+      ]
+    }
+  ],
+  "phases": {
+    "sequential": 20,
+    "bursts": 3,
+    "burstSize": 15,
+    "trickle": 12,
+    "mixedOffline": 12,
+    "mixedOnline": 14,
+    "credits": 8,
+    "flaky": 12,
+    "outage": 18,
+    "outageOffline": 12,
+    "final": 10
+  },
+  "outageSeconds": 40
+}

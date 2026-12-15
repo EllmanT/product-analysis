@@ -1,0 +1,53 @@
+{
+  "name": "central-device-smoke",
+  "seed": 11,
+  "zimraId": 39568,
+  "branches": [
+    {
+      "name": "Harare CBD",
+      "tills": 4,
+      "address": "12 Jason Moyo Avenue, Harare",
+      "phone": "+263242700100",
+      "email": "harare@client.example",
+      "footerLines": [
+        "Harare CBD: goods once sold are not returnable",
+        "Thank you for shopping with us"
+      ]
+    },
+    {
+      "name": "Bulawayo Main",
+      "tills": 3,
+      "address": "45 Fife Street, Bulawayo",
+      "phone": "+263292800200",
+      "email": "bulawayo@client.example",
+      "footerLines": [
+        "Bulawayo Main: open Mon-Sat 8am-5pm"
+      ]
+    },
+    {
+      "name": "Gweru Depot",
+      "tills": 3,
+      "address": "7 Main Street, Gweru",
+      "phone": "+263254300300",
+      "email": "gweru@client.example",
+      "footerLines": [
+        "Gweru Depot: bulk orders welcome"
+      ],
+      "taxInclusive": false
+    }
+  ],
+  "phases": {
+    "sequential": 9,
+    "bursts": 1,
+    "burstSize": 6,
+    "trickle": 3,
+    "mixedOffline": 3,
+    "mixedOnline": 4,
+    "credits": 2,
+    "flaky": 4,
+    "outage": 4,
+    "outageOffline": 3,
+    "final": 3
+  },
+  "outageSeconds": 15
+}

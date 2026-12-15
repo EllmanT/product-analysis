@@ -27,6 +27,8 @@ export interface SubmitRequest {
   currency: string;
   /** Lines include tax (default). */
   taxInclusive?: boolean;
+  /** Declared to ZIMRA as the receipt's print form. Default Receipt48 (till slip); InvoiceA4 for an A4 invoice. */
+  printForm?: "Receipt48" | "InvoiceA4";
   lines: SubmitLine[];
   payments: { moneyType: MoneyType; amount: string }[];
   buyer?: {

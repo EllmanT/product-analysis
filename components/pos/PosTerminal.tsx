@@ -173,6 +173,8 @@ export default function PosTerminal({ branch, cashierName, rate, isAdmin, canCre
   const [payment, setPayment] = useState<PaymentMethod>("CASH");
 
   const [submitting, setSubmitting] = useState(false);
+  /** A sale is on its way to the server and ZIMRA. Not set for offline or queued sales: those go in the background. */
+  const [fiscalising, setFiscalising] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [last, setLast] = useState<SaleRow | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -683,6 +685,7 @@ export default function PosTerminal({ branch, cashierName, rate, isAdmin, canCre
         return;
       }
       let r: Response;
+      setFiscalising(true);
       try {
         r = await fetch("/api/pos/sales", {
           method: "POST",
@@ -719,6 +722,7 @@ export default function PosTerminal({ branch, cashierName, rate, isAdmin, canCre
       }
     } finally {
       setSubmitting(false);
+      setFiscalising(false);
     }
   }, [submitting, lines, importedScan, emailInvoice, tills.length, tillId, branch.id, currency, payment, rate, buyer, refreshSummary, taxPercent, taxInclusive, off, sellOffline, afterSale]);
 
@@ -778,6 +782,18 @@ export default function PosTerminal({ branch, cashierName, rate, isAdmin, canCre
     return () => window.removeEventListener("keydown", onGlobalKey);
   }, [onGlobalKey]);
 
+  // Nothing may be typed or changed while a sale is being issued: the cart is cleared when the answer arrives.
+  useEffect(() => {
+    if (!fiscalising) return;
+    const hold = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.key === "F5") return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", hold, true);
+    return () => window.removeEventListener("keydown", hold, true);
+  }, [fiscalising]);
+
   // ---- render -------------------------------------------------------------
 
   const usd = summary?.totals.find((t) => t.currency === "USD");
@@ -788,6 +804,8 @@ export default function PosTerminal({ branch, cashierName, rate, isAdmin, canCre
 
   return (
     <div className="grid h-dvh grid-rows-[auto_1fr_auto] bg-muted/40 text-foreground">
+      {fiscalising && <FiscalisingOverlay currency={currency} total={totals.total} />}
+
       {/* Status bar */}
       <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b bg-background px-4 py-2.5">
         <span className="shrink-0" title="StockFlow">
@@ -1187,7 +1205,7 @@ export default function PosTerminal({ branch, cashierName, rate, isAdmin, canCre
             >
               {submitting ? (
                 <>
-                  <Loader2 className="size-5 animate-spin" aria-hidden /> Issuing…
+                  <Loader2 className="size-5 animate-spin" aria-hidden /> {fiscalising ? "Fiscalising…" : "Saving…"}
                 </>
               ) : (
                 <>
@@ -1354,6 +1372,30 @@ export default function PosTerminal({ branch, cashierName, rate, isAdmin, canCre
         canCredit={canCredit}
         isAdmin={isAdmin}
       />
+    </div>
+  );
+}
+
+/** Covers the till while the invoice is being fiscalised. No entrance motion: cashiers see it on every sale. */
+function FiscalisingOverlay({ currency, total }: { currency: string; total: number }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 6000);
+    return () => clearTimeout(t);
+  }, []);
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-background/80 p-4" role="status" aria-live="polite">
+      <div className="w-full max-w-xs rounded-xl border bg-background p-6 text-center shadow-lg">
+        <Loader2 className="mx-auto size-10 animate-spin text-primary [animation-duration:0.7s] motion-reduce:[animation-duration:2s]" aria-hidden />
+        <p className="mt-4 text-lg font-semibold">Fiscalising…</p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums">
+          {currency} {money(total)}
+        </p>
+        <p className="mt-2 text-sm text-pretty text-muted-foreground">
+          {slow ? "Taking longer than usual. Please keep this screen open." : "Sending the invoice to ZIMRA."}
+        </p>
+      </div>
     </div>
   );
 }

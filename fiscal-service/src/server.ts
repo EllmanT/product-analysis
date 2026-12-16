@@ -43,6 +43,8 @@ export interface ServerDeps {
   gatewayBaseUrl?: string;
   /** Overrides the transport for GetStatus (tests, where the fake gateway speaks plain HTTP). */
   statusTransport?: () => Transport;
+  /** Extra facts for GET /health (no secrets: it is not authenticated). */
+  health?: () => Promise<Record<string, unknown>>;
 }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
@@ -88,7 +90,7 @@ export function createApp(deps: ServerDeps): Server {
     try {
       const url = new URL(req.url ?? "/", "http://x");
       const path = url.pathname.replace(/\/+$/, "") || "/";
-      if (req.method === "GET" && path === "/health") return send(res, 200, { ok: true });
+      if (req.method === "GET" && path === "/health") return send(res, 200, { ok: true, ...(await deps.health?.()) });
       if (!authorised(req, deps.token)) return send(res, 401, { success: false, message: "Unauthorised" });
 
       if (deps.alerts && req.method === "GET" && path === "/v1/alerts") {

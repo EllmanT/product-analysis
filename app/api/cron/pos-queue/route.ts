@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { refuseUnlessScheduler } from "@/lib/auth/scheduler";
 import { pullServiceAlerts } from "@/lib/fiscal/serviceAlerts.service";
 import { runFiscalQueues } from "@/lib/fiscal/issue";
 
@@ -8,17 +9,11 @@ export const maxDuration = 60;
 
 /**
  * Retries unfiscalised POS sales and shop invoices that are waiting for ZIMRA (whatever day they were sold),
- * and reconciles sales whose outcome is unknown. Call every minute from an external scheduler with header:
- *   Authorization: Bearer <CRON_SECRET>
+ * and reconciles sales whose outcome is unknown. Call every minute; the fiscal service does (see lib/auth/scheduler.ts).
  */
 export async function GET(request: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) {
-    return NextResponse.json({ success: false, message: "CRON_SECRET is not configured" }, { status: 503 });
-  }
-  if (request.headers.get("authorization") !== `Bearer ${secret}`) {
-    return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
-  }
+  const refused = refuseUnlessScheduler(request);
+  if (refused) return refused;
 
   try {
     const { pos, shop } = await runFiscalQueues();

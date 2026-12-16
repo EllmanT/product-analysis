@@ -443,7 +443,7 @@ export default function SalesSheet({ totals, open, onOpenChange, branch, onChang
                           onClick={() => void fiscalise(s)}
                           className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-transform duration-150 hover:bg-primary/90 active:scale-[0.97] disabled:opacity-50"
                         >
-                          {busy === s._id && <Loader2 className="size-3.5 animate-spin" aria-hidden />} Fiscalise
+                          {busy === s._id && <Loader2 className="size-3.5 animate-spin" aria-hidden />} {busy === s._id ? "Fiscalising…" : "Fiscalise"}
                         </button>
                       )}
                       {canIssueCredit && (

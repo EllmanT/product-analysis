@@ -7,7 +7,7 @@ import PosSale from "@/database/posSale.model";
 import { resolvePosScope } from "@/lib/auth/pos-scope";
 import dbConnect from "@/lib/mongoose";
 import { processPendingInvoiceEmail } from "@/lib/services/posInvoiceEmail.service";
-import { createPosSale, PosError, todayInTz } from "@/lib/services/posSale.service";
+import { createPosSale, followUpQueuedSale, PosError, todayInTz } from "@/lib/services/posSale.service";
 
 const BuyerSchema = z
   .object({
@@ -102,6 +102,13 @@ export async function POST(request: Request) {
     if (sale.emailRequest?.status === "pending") {
       after(async () => {
         await processPendingInvoiceEmail(String(sale._id));
+      });
+    }
+
+    // Queued: the till is not held up, and the receipt is collected seconds after ZIMRA accepts it.
+    if (sale.status === "UNFISCALISED") {
+      after(async () => {
+        await followUpQueuedSale(String(sale._id));
       });
     }
 

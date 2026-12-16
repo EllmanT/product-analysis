@@ -419,6 +419,31 @@ async function main() {
   check(sent && String(after12?.fiscal?.deviceId) === String(newDev.deviceId), "the moved sale is fiscalised by the new device", { s: after12?.status, e: after12?.lastError });
   check(gw.receipts(newDev.deviceId).length === 1, "and only that one reaches the new device", gw.receipts(newDev.deviceId).length);
 
+  console.log("13. A queued sale is collected seconds later without the queue, and the scheduler's key is checked");
+  await ops.openFiscalDayOnly(String(appDevice._id));
+  await sleep(1200);
+  gw.faults.down = true;
+  const late = await pos.fiscalisePosSale(String((await sell())._id), { reason: "till" });
+  check(late.status === "UNFISCALISED" && !!late.invoiceNumber, "the sale is answered as waiting", { s: late.status, e: late.lastError });
+  gw.faults.down = false;
+  await pos.followUpQueuedSale(String(late._id), [250, 500, 1000, 2000, 4000]);
+  const collected = await PosSale.findById(late._id);
+  check(collected?.status === "FISCALISED", "the follow-up marks it FISCALISED with no queue run", { s: collected?.status, e: collected?.lastError });
+
+  const { refuseUnlessScheduler } = await import("@/lib/auth/scheduler");
+  const cron = (auth?: string) => refuseUnlessScheduler(new Request("http://app/api/cron/pos-queue", { headers: auth ? { authorization: auth } : {} }));
+  const saved = { cron: process.env.CRON_SECRET, token: process.env.FISCAL_SERVICE_TOKEN };
+  process.env.CRON_SECRET = "cron-secret-for-test";
+  process.env.FISCAL_SERVICE_TOKEN = TOKEN;
+  check(cron("Bearer cron-secret-for-test") === null, "the cron secret may run the jobs");
+  check(cron(`Bearer ${TOKEN}`) === null, "so may the fiscal service, with the shared token");
+  check(cron("Bearer wrong")?.status === 401 && cron()?.status === 401, "anyone else is refused");
+  delete process.env.CRON_SECRET;
+  delete process.env.FISCAL_SERVICE_TOKEN;
+  check(cron("Bearer ")?.status === 503, "with no secret configured nothing is allowed");
+  process.env.CRON_SECRET = saved.cron;
+  process.env.FISCAL_SERVICE_TOKEN = saved.token;
+
   await manager.shutdown();
   await new Promise<void>((r) => server.close(() => r()));
   await gw.stop();

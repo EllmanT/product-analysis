@@ -129,6 +129,15 @@ describe("device engine", { skip: !have }, () => {
     assert.equal(ok.status, "fiscalised", JSON.stringify(ok));
   });
 
+  it("a waiting till is answered as soon as ZIMRA answers, not at the end of the wait", async () => {
+    const t = tenant();
+    const { engine } = await boot({ waitMs: 20_000 });
+    const started = Date.now();
+    const results = await Promise.all([engine.submit(req(t)), engine.submit(req(t))]);
+    assert.ok(results.every((r) => r.status === "fiscalised"), JSON.stringify(results));
+    assert.ok(Date.now() - started < 8_000, `took ${Date.now() - started} ms`);
+  });
+
   it("many tills at once: every number is used once, in order, with no gap", async () => {
     const t = tenant();
     const { engine, id } = await boot({ waitMs: 10_000 });

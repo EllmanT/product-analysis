@@ -593,6 +593,32 @@ async function collectServiceResults(deviceKey: string, limit: number): Promise<
   return done;
 }
 
+/** Waits between looks at a queued receipt. About 30 s in all, inside the sale request's time limit. */
+const FOLLOW_UP_MS = [2_000, 3_000, 5_000, 8_000, 12_000];
+
+/**
+ * Run after the till has been answered for a sale the fiscal service had not delivered yet. It only collects the
+ * result; sending anything again is the queue's job (the scheduler runs it every minute). Never throws.
+ */
+export async function followUpQueuedSale(saleId: string, waits: number[] = FOLLOW_UP_MS): Promise<void> {
+  if (fiscalBackend() !== "service") return;
+  try {
+    for (const ms of waits) {
+      await new Promise((r) => setTimeout(r, ms));
+      const sale = await PosSale.findById(saleId);
+      if (!sale?.invoiceNumber || !OPEN_STATES.includes(sale.status)) return;
+      const r = await getReceipt(await resolveServiceDeviceId(sale.fiscalDeviceKey || CENTRAL_KEY), sale.invoiceNumber);
+      if (r?.status === "fiscalised") {
+        await markFiscalised(sale._id, toPosFiscal(r, sale));
+        await sendPendingInvoiceEmails();
+        return;
+      }
+    }
+  } catch (e) {
+    logger.warn({ saleId, err: e instanceof Error ? e.message : String(e) }, "Follow-up of a queued sale failed; the queue will retry");
+  }
+}
+
 /**
  * Try to turn a sale into a fiscal receipt. Safe to call concurrently for the same sale:
  * only one caller wins the atomic claim, the rest get the current state back.

@@ -114,19 +114,14 @@ Why not a second repo: the fiscal service has no code shared with the app (check
 2. New monitor: type **HTTP(s)**, URL `https://stockflow-fiscal.onrender.com/health`, interval **5 minutes**.
 3. Add an alert contact (your email or phone). This also tells you if the service is down.
 
-## 6. Run the two per-minute jobs from outside Vercel
+## 6. The two per-minute jobs (nothing to set up)
 
-1. Create a free account at <https://cron-job.org>.
-2. Create two cron jobs, each **every 1 minute**, method **GET**, with this header:
-   `Authorization: Bearer <CRON_SECRET>`
+The fiscal service calls `/api/cron/pos-queue` and `/api/cron/fiscal-schedule` on the app every minute (`fiscal-service/src/app-tick.ts`). It uses the `FISCAL_SERVICE_TOKEN` both sides already share.
 
-   | Title | URL |
-   |---|---|
-   | stockflow pos-queue | `https://<project>.vercel.app/api/cron/pos-queue` |
-   | stockflow fiscal-schedule | `https://<project>.vercel.app/api/cron/fiscal-schedule` |
-
-3. Run each once by hand ("Test run"): the reply must contain `"success":true`. `401` means the secret does not match; `503` means `CRON_SECRET` is not set in Vercel.
-4. When you upgrade Vercel to Pro, add the two per-minute entries back to `vercel.json` (`* * * * *` for `/api/cron/pos-queue` and `/api/cron/fiscal-schedule`) and delete the cron-job.org jobs.
+- The app's address comes from `APP_URL` (default in `fiscal-service/Dockerfile`). **If the app moves to another address, set `APP_URL` in Render.**
+- To check it: open `https://<service>.onrender.com/health`. Under `appJobs` both jobs should show `"ok": true` with a time in the last two minutes. `401` means the two tokens differ. `dbPingMs` is how far the service is from its database; above about 100 ms, move the service to a closer Render region (Frankfurt for a database in Cape Town).
+- An external scheduler (cron-job.org, header `Authorization: Bearer <CRON_SECRET>`) still works and can be added as a second line of defence.
+- The app's server code must run next to its database: `vercel.json` sets `"regions": ["cpt1"]` (Cape Town). Change it if the database moves.
 
 ## 7. Prove it works (run `docs/PRODUCTION_CHECKLIST.md` section 7)
 

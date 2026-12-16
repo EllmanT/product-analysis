@@ -350,16 +350,29 @@ export class DeviceEngine {
 
     const made = await this.numberLock.run(() => this.numberAndStore(req, requestHash));
     if ("result" in made) return made.result;
-    this.kick();
 
-    // Give ZIMRA a moment to answer; otherwise hand back the (already valid) queued receipt.
-    const deadline = Date.now() + this.opts.waitMs;
-    for (;;) {
-      const rec = await this.receipts.findOne({ tenantId: req.tenantId, invoiceNo: req.invoiceNo });
-      if (rec && (rec.status === "ACCEPTED" || rec.status === "REJECTED")) return this.toResult(rec);
-      if (Date.now() >= deadline) return this.toResult(rec ?? made.record);
-      await sleep(20);
-    }
+    // Give ZIMRA a moment to answer; otherwise hand back the (already valid) queued receipt. The sender says when it
+    // has answered: many tills waiting must not each keep asking the database.
+    const answered = this.answerFor(made.record.seq);
+    this.kick();
+    await answered;
+    const rec = await this.receipts.findOne({ tenantId: req.tenantId, invoiceNo: req.invoiceNo });
+    return this.toResult(rec ?? made.record);
+  }
+
+  private readonly answers = new Map<number, () => void>();
+
+  /** Resolves when receipt `seq` has ZIMRA's answer, or after `waitMs`. Register before the sender is kicked. */
+  private answerFor(seq: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.answers.delete(seq);
+        resolve();
+      };
+      const timer = setTimeout(done, this.opts.waitMs);
+      this.answers.set(seq, done);
+    });
   }
 
   private reject(req: SubmitRequest, code: string, message: string): ReceiptResult {
@@ -597,6 +610,7 @@ export class DeviceEngine {
         $set: { status: "ACCEPTED", colour, response: { receiptID: res.receiptID, serverDate: res.serverDate, validationErrors: errors }, updatedAt: new Date() },
         $unset: { nextAttemptAt: "", lastError: "" },
       });
+      this.answers.get(rec.seq)?.();
       this.lastError = undefined;
       if (colour === "red" || colour === "gray") {
         await this.raise(colour === "red" ? "RED_RECEIPT" : "GRAY_RECEIPT", `ZIMRA flagged invoice ${rec.invoiceNo} ${colour.toUpperCase()}: ${errors.map((e) => e.code).join(", ")}. The fiscal day can no longer be closed by this service.`, {
@@ -657,6 +671,7 @@ export class DeviceEngine {
     await this.numberLock.run(async () => {
       const where = { _id: (rec as unknown as { _id: unknown })._id } as never;
       await this.receipts.updateOne(where, { $set: { status: "REJECTED", problems, updatedAt: new Date() }, $unset: { nextAttemptAt: "" } });
+      this.answers.get(rec.seq)?.();
       await this.raise("RECEIPT_REFUSED", `ZIMRA refused invoice ${rec.invoiceNo} (${problems[0]?.code}). It was not fiscalised.`, { invoiceNo: rec.invoiceNo, problems });
 
       const dayNo = rec.fiscalDayNo!;

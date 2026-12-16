@@ -10,6 +10,7 @@ import PosSale from "@/database/posSale.model";
 import {
   FiscalServiceRefused,
   engineStatus,
+  getReceipt,
   getServiceDevice,
   listServiceDevices,
   registerServiceDevice,
@@ -72,14 +73,64 @@ export async function verifyDeviceViaService(id: string) {
   return { config: status, device: (await getFiscalDeviceSafe(id))! };
 }
 
+/** The switch is blocked by the current central device, and the administrator may choose to switch anyway. */
+export class CentralBusyError extends DeviceConfigError {}
+
+export interface CentralSwitchResult {
+  /** Waiting sales that will now be sent through the new device. */
+  moved: number;
+  /** Documents only the old device could have sent: set aside for review, never sent automatically. */
+  parked: string[];
+  warnings: string[];
+}
+
+const WAITING = ["PENDING", "SUBMITTING", "UNFISCALISED", "UNKNOWN"];
+/** Matches posSale.service: a SUBMITTING claim older than this belongs to a request that died. */
+const IN_FLIGHT_MS = 90_000;
+
+const waitingOnCentral = () => ({
+  $or: [{ fiscalDeviceKey: "central" }, { fiscalDeviceKey: { $exists: false } }, { fiscalDeviceKey: null }],
+  isTest: { $ne: true },
+  status: { $in: WAITING },
+});
+
 /**
- * Make a device the central one. Refused unless the current central device is clean: its fiscal day closed and
- * no sale waiting, because those sales are filed under "central" and would otherwise go out through the new device.
+ * Sort the sales waiting on the old central device into those that can safely go to another device (the old one never
+ * gave their number a receipt) and those that cannot (it did, or they are credit notes, which must go to the device
+ * that signed the original). Throws when the old device cannot be asked: guessing could fiscalise a sale twice.
  */
-export async function setCentralDevice(id: string | null): Promise<void> {
+async function sortWaiting(oldServiceDeviceId: string) {
+  const sales = await PosSale.find(waitingOnCentral()).select("invoiceNumber provisionalNumber kind status submittingAt").lean<
+    { _id: Types.ObjectId; invoiceNumber?: string; provisionalNumber?: string; kind?: string; status: string; submittingAt?: Date }[]
+  >();
+  if (sales.some((s) => s.status === "SUBMITTING" && s.submittingAt && Date.now() - s.submittingAt.getTime() < IN_FLIGHT_MS)) {
+    throw new DeviceConfigError("A sale is being sent to the current device right now. Try again in two minutes.");
+  }
+  const movable: Types.ObjectId[] = [];
+  const stuck: { id: Types.ObjectId; ref: string; why: string }[] = [];
+  for (const s of sales) {
+    const ref = s.invoiceNumber ?? s.provisionalNumber ?? String(s._id);
+    if (s.kind === "CREDIT_NOTE") {
+      stuck.push({ id: s._id, ref, why: "A credit note can only be sent by the device that signed the original invoice." });
+      continue;
+    }
+    const held = s.invoiceNumber ? await getReceipt(oldServiceDeviceId, s.invoiceNumber) : null;
+    if (held && held.status !== "rejected") stuck.push({ id: s._id, ref, why: "The previous central device already numbered this receipt. Check it on ZIMRA before issuing it again." });
+    else movable.push(s._id);
+  }
+  return { movable, stuck };
+}
+
+/**
+ * Make a device the central one. Normally refused unless the current central device is clean: its fiscal day closed,
+ * nothing unsent and no sale waiting. `force` is for a current device that can no longer be used (certificate revoked
+ * or expired): see sortWaiting for what moves to the new device.
+ */
+export async function setCentralDevice(id: string | null, opts: { force?: boolean } = {}): Promise<CentralSwitchResult> {
   await dbConnect();
+  const result: CentralSwitchResult = { moved: 0, parked: [], warnings: [] };
   const currentId = await getCentralDeviceId();
-  if (id && id === currentId) return;
+  if (id && id === currentId) return result;
 
   if (id) {
     const next = await load(id);
@@ -94,17 +145,30 @@ export async function setCentralDevice(id: string | null): Promise<void> {
   } catch {
     current = null;
   }
-  if (current) {
-    const waiting = await PosSale.countDocuments({
-      $or: [{ fiscalDeviceKey: "central" }, { fiscalDeviceKey: { $exists: false } }, { fiscalDeviceKey: null }],
-      isTest: { $ne: true },
-      status: { $in: ["PENDING", "SUBMITTING", "UNFISCALISED", "UNKNOWN"] },
-    });
-    if (waiting > 0) throw new DeviceConfigError(`${waiting} sale(s) are still waiting for a fiscal receipt on the current central device. Let them go through first.`);
+  if (current && !(opts.force && id)) {
+    const waiting = await PosSale.countDocuments(waitingOnCentral());
+    if (waiting > 0) throw new CentralBusyError(`${waiting} sale(s) are still waiting for a fiscal receipt on the current central device. Let them go through first.`);
     const e = await engineStatus(current);
-    if (e.dayOpen) throw new DeviceConfigError("The current central device still has a fiscal day open. Close it first (Fiscal day), then switch.");
-    if (e.unsent > 0) throw new DeviceConfigError(`The current central device still has ${e.unsent} receipt(s) to send to ZIMRA.`);
+    if (e.dayOpen) throw new CentralBusyError("The current central device still has a fiscal day open. Close it first (Fiscal day), then switch.");
+    if (e.unsent > 0) throw new CentralBusyError(`The current central device still has ${e.unsent} receipt(s) to send to ZIMRA.`);
+  }
+
+  if (current && opts.force && id) {
+    const e = await engineStatus(current);
+    if (e.dayOpen) result.warnings.push("The old device still has a fiscal day open. Close it on the ZIMRA portal.");
+    if (e.unsent > 0) result.warnings.push(`The old device still holds ${e.unsent} receipt(s) not yet sent to ZIMRA.`);
+    const { movable, stuck } = await sortWaiting(current);
+    for (const s of stuck) {
+      await PosSale.updateOne({ _id: s.id }, { $set: { status: "FAILED", needsReview: true, reviewNote: s.why, lastError: s.why }, $unset: { submittingAt: "" } });
+      result.parked.push(s.ref);
+    }
+    await PosSale.updateMany(
+      { _id: { $in: movable }, status: { $in: WAITING } },
+      { $set: { status: "UNFISCALISED", lastError: "The central device was changed; waiting to be sent through the new one." }, $unset: { submittingAt: "" } }
+    );
+    result.moved = movable.length;
   }
 
   await setCentralDeviceId(id);
+  return result;
 }

@@ -357,6 +357,68 @@ async function main() {
   check(afterClose?.status === "FISCALISED" && !!afterClose.fiscal?.receiptGlobalNo, "closing the day sent the waiting sale and it is FISCALISED", { s: afterClose?.status, e: afterClose?.lastError });
   check((await (await manager.get(serviceId)).status()).dayOpen === false, "and the day is closed");
 
+  console.log("12. A central device that can no longer be used can be replaced without losing or doubling a sale");
+  const devs12 = await import("@/lib/services/fiscalServiceDevices.service");
+  const central = await Branch.create({
+    name: "No own device", storeId, location: "Central",
+    pos: { enabled: true, invoicePrefix: "N", taxPercent: 15.5, taxCode: "A", taxInclusive: true, defaultCurrency: "USD" },
+  });
+  const cid = String(central._id);
+  const make = async (name: string, n: number) => {
+    const b = makeDeviceBundle(n);
+    gw.addDevice(b.deviceId, b.serialNumber, b.certificatePem);
+    const d = await FiscalDevice.create({ name, active: true });
+    const pushed12 = await devs12.pushCertificateToService(String(d._id), b.certificatePem, b.privateKeyPem);
+    return { id: String(d._id), service: pushed12.id, deviceId: b.deviceId };
+  };
+  const oldDev = await make("Old central", 8201);
+  const newDev = await make("Replacement", 8202);
+  await devs12.setCentralDevice(oldDev.id, { force: true });
+  await ops.openFiscalDayOnly();
+  await sleep(1200);
+  const credited = await pos.fiscalisePosSale(String((await sell(cid, 4))._id), { reason: "till" });
+  check(credited.status === "FISCALISED", "setup: a sale fiscalised by the old central device", { s: credited.status, e: credited.lastError });
+  gw.faults.down = true;
+  const numbered = await pos.fiscalisePosSale(String((await sell(cid, 5))._id), { reason: "till" });
+  const waitingCredit = await pos.issueCreditNote(String(credited._id), cashier, "Customer return");
+  check(numbered.status !== "FISCALISED" || !!numbered.fiscal, "setup: a sale the old device numbered while ZIMRA was down", { s: numbered.status });
+  // A sale the old device never saw: stored, not yet sent anywhere.
+  const fresh12 = await sell(cid, 6);
+  await PosSale.updateOne({ _id: fresh12._id }, { $set: { status: "UNFISCALISED" }, $unset: { fiscal: "", submittingAt: "" } });
+  const neverSeen = await PosSale.create({ ...fresh12.toObject(), _id: new m.Types.ObjectId(), idempotencyKey: `never-${randomBytes(8).toString("hex")}`, invoiceNumber: "NU999999", provisionalNumber: undefined, status: "UNFISCALISED", fiscal: undefined });
+  await PosSale.deleteOne({ _id: fresh12._id });
+
+  let blocked12: unknown;
+  try {
+    await devs12.setCentralDevice(newDev.id);
+  } catch (e) {
+    blocked12 = e;
+  }
+  check(blocked12 instanceof devs12.CentralBusyError, "without force the switch is refused, and says it can be forced", String(blocked12));
+  const forced = await devs12.setCentralDevice(newDev.id, { force: true });
+  check((await devSvc.resolveServiceDeviceId("central")) === newDev.service, "with force the replacement becomes central");
+  const moved = await PosSale.findById(neverSeen._id);
+  check(moved?.status === "UNFISCALISED" && forced.moved >= 1, "the sale the old device never numbered is set to go through the new one", { s: moved?.status, forced });
+  const held = await PosSale.findById(numbered._id);
+  if (held?.status !== "FISCALISED") {
+    check(held?.status === "FAILED" && held.needsReview === true, "a sale the old device already numbered is set aside for review, not sent again", { s: held?.status, r: held?.needsReview });
+  }
+  const cnHeld = await PosSale.findById(waitingCredit._id);
+  check(cnHeld?.status === "FAILED" && cnHeld.needsReview === true, "a waiting credit note for the old device is set aside for review", { s: cnHeld?.status });
+  check(forced.warnings.length > 0, "the admin is told what is left on the old device", forced.warnings);
+  gw.faults.down = false;
+  await ops.openFiscalDayOnly();
+  await sleep(1200);
+  let sent = false;
+  for (let i = 0; i < 40 && !sent; i++) {
+    await pos.runPosQueue(25, { deviceKey: "central" });
+    sent = (await PosSale.findById(neverSeen._id))?.status === "FISCALISED";
+    if (!sent) await sleep(250);
+  }
+  const after12 = await PosSale.findById(neverSeen._id);
+  check(sent && String(after12?.fiscal?.deviceId) === String(newDev.deviceId), "the moved sale is fiscalised by the new device", { s: after12?.status, e: after12?.lastError });
+  check(gw.receipts(newDev.deviceId).length === 1, "and only that one reaches the new device", gw.receipts(newDev.deviceId).length);
+
   await manager.shutdown();
   await new Promise<void>((r) => server.close(() => r()));
   await gw.stop();

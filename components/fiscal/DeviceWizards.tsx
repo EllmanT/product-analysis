@@ -17,14 +17,14 @@ import { cn } from "@/lib/utils";
 // Shared calls. Each returns a plain message on failure so the UI can show it as is.
 // ---------------------------------------------------------------------------
 
-type Result<T = unknown> = { ok: true; data: T } | { ok: false; message: string };
+type Result<T = unknown> = { ok: true; data: T } | { ok: false; message: string; code?: string };
 
 /** A call that never answers must not leave the dialog on "Working…" for ever: give up and say so. */
 async function api<T>(url: string, init: RequestInit, timeoutMs = 60_000): Promise<Result<T>> {
   try {
     const r = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     const j = await r.json().catch(() => null);
-    if (!r.ok || !j?.success) return { ok: false, message: j?.message ?? `Something went wrong (${r.status}).` };
+    if (!r.ok || !j?.success) return { ok: false, message: j?.message ?? `Something went wrong (${r.status}).`, code: j?.code };
     return { ok: true, data: j as T };
   } catch (e) {
     if (e instanceof DOMException && e.name === "TimeoutError") {
@@ -545,18 +545,38 @@ export function MakeCentralDialog({ device, onDone }: { device: FiscalDeviceSafe
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The current central device is blocking the switch, and the administrator may choose to leave it behind. */
+  const [canForce, setCanForce] = useState(false);
+  /** What a forced switch left for a person to deal with. */
+  const [leftover, setLeftover] = useState<{ moved: number; parked: string[]; warnings: string[] } | null>(null);
 
-  async function confirm() {
+  function reset() {
+    if (leftover) onDone();
+    setError(null);
+    setCanForce(false);
+    setLeftover(null);
+  }
+
+  async function confirm(force = false) {
     setBusy(true);
     setError(null);
     try {
-      const r = await api("/api/admin/fiscal-devices/central", {
+      const r = await api<{ data: { moved: number; parked: string[]; warnings: string[] } }>("/api/admin/fiscal-devices/central", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId: device.id }),
+        body: JSON.stringify({ deviceId: device.id, force }),
       });
-      if (!r.ok) return setError(r.message);
+      if (!r.ok) {
+        setCanForce(r.code === "CENTRAL_BUSY");
+        return setError(r.message);
+      }
       toast.success(`${device.name} is now the central device`);
+      const done = r.data.data;
+      // Refreshing the list removes this button, so wait until the admin has read what was left over.
+      if (done && (done.parked.length || done.warnings.length)) {
+        setCanForce(false);
+        return setLeftover(done);
+      }
       setOpen(false);
       onDone();
     } finally {
@@ -571,7 +591,7 @@ export function MakeCentralDialog({ device, onDone }: { device: FiscalDeviceSafe
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setError(null);
+        if (!next) reset();
       }}
     >
       <DialogTrigger asChild>
@@ -581,23 +601,54 @@ export function MakeCentralDialog({ device, onDone }: { device: FiscalDeviceSafe
       </DialogTrigger>
       <DialogContent className="sm:max-w-md" onInteractOutside={(e) => busy && e.preventDefault()}>
         <DialogHeader>
-          <DialogTitle className="text-lg">Make {device.name} the central device?</DialogTitle>
+          <DialogTitle className="text-lg">{leftover ? `${device.name} is now the central device` : `Make ${device.name} the central device?`}</DialogTitle>
           <DialogDescription>
-            The shop and every branch that has no device of its own will send their receipts through {device.name}. The current central device must have its fiscal day closed and no sales waiting.
+            {leftover
+              ? `${leftover.moved} waiting sale(s) will be sent through ${device.name}. Please deal with the following.`
+              : `The shop and every branch that has no device of its own will send their receipts through ${device.name}. The current central device must have its fiscal day closed and no sales waiting.`}
           </DialogDescription>
         </DialogHeader>
+        {leftover && (
+          <ul className="list-disc space-y-1 pl-5 text-sm">
+            {leftover.warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+            {leftover.parked.length > 0 && (
+              <li className="break-words">
+                Set aside for review and not sent again: {leftover.parked.join(", ")}
+              </li>
+            )}
+          </ul>
+        )}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
           </p>
         )}
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
-            Cancel
-          </Button>
-          <Button onClick={() => void confirm()} disabled={busy}>
-            {busy && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />} Make central
-          </Button>
+        {canForce && (
+          <p className="text-sm text-muted-foreground">
+            Only if the current device can no longer be used (for example its certificate was cancelled): waiting sales it never
+            numbered move to {device.name}. Sales it did number, and waiting credit notes, are set aside for you to review.
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          {leftover ? (
+            <Button onClick={() => { setOpen(false); reset(); }}>Done</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+                Cancel
+              </Button>
+              {canForce && (
+                <Button variant="destructive" onClick={() => void confirm(true)} disabled={busy}>
+                  {busy && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />} Switch anyway
+                </Button>
+              )}
+              <Button onClick={() => void confirm()} disabled={busy}>
+                {busy && !canForce && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />} {canForce ? "Try again" : "Make central"}
+              </Button>
+            </>
+          )}
         </div>
       </DialogContent>
     </Dialog>

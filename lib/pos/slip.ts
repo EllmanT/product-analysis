@@ -176,8 +176,7 @@ export function slipBodyHtml(
           : `<div class="warn">NOT A FISCAL TAX INVOICE<br/>A fiscal invoice will follow</div>`
     }
     <div class="co">
-      ${branch.companyName ? `<div>${esc(branch.companyName)}</div>` : ""}
-      ${branch.branchName ? `<div>${esc(branch.branchName)}</div>` : ""}
+      ${branch.branchName || branch.companyName ? `<div>${esc(branch.branchName || branch.companyName)}</div>` : ""}
       ${branch.address ? `<div>${esc(branch.address)}</div>` : ""}
       ${branch.email ? `<div>${esc(branch.email)}</div>` : ""}
       ${branch.phone ? `<div>${esc(branch.phone)}</div>` : ""}

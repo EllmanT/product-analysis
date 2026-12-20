@@ -47,7 +47,7 @@ export async function checkSlip(r: EvidenceRenderer, input: SlipCheckInput): Pro
   const has = (needle: string | undefined | null) => !needle || text.includes(squash(needle));
 
   // Branch details: all of this branch's, none of the others'.
-  for (const [label, v] of [["company", branch.companyName], ["branch name", branch.branchName], ["address", branch.address], ["phone", branch.phone], ["email", branch.email], ["TIN", branch.tin], ["VAT number", branch.vatNumber]] as const) {
+  for (const [label, v] of [["name", branch.branchName || branch.companyName], ["address", branch.address], ["phone", branch.phone], ["email", branch.email], ["TIN", branch.tin], ["VAT number", branch.vatNumber]] as const) {
     if (v) add(`slip shows this branch's ${label} (${v})`, has(v));
   }
   for (const f of branch.footerLines ?? []) add(`slip shows the footer line "${f}"`, has(f));

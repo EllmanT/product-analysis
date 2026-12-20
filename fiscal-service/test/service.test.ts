@@ -213,11 +213,13 @@ describe("service: HTTP API and scheduler over real engines", { skip: !have }, (
       const scheduler = new Scheduler({ registry, manager, now: () => new Date("2026-10-26T22:06:00Z"), retryEveryMs: 1 }); // 00:06 on the 27th
       const ev = (await scheduler.tick()).filter((e) => e.deviceId === d.deviceId);
       assert.ok(ev.some((e) => e.ok && e.step === "open"), `opens just after midnight: ${JSON.stringify(ev)}`);
+      assert.ok(!ev.some((e) => e.step === "close"), `the day just opened is not closed in the same pass: ${JSON.stringify(ev)}`);
       assert.equal(gw.devices.get(d.deviceId)!.days.length, 1);
       // The close: not owed during the day, owed from 00:00 the next night, not owed again once recorded.
       const sch = { enabled: true, openTime: "00:05", closeTime: "00:00", timezone: "Africa/Harare", weekdays: [] as number[] };
       const openedAt = Date.parse("2026-10-26T22:06:30Z");
       assert.equal(closeOwed(new Date("2026-10-27T10:00:00Z"), sch, openedAt), null, "nothing owed during the day");
+      assert.equal(closeOwed(new Date("2026-10-27T10:00:00Z"), sch, Date.parse("2026-10-27T10:00:01Z")), null, "a day opened a second after the clock was read is not closed at once");
       assert.deepEqual(closeOwed(new Date("2026-10-27T22:00:30Z"), sch, openedAt), { dueDate: "2026-10-28" }, "owed at midnight");
       assert.equal(closeOwed(new Date("2026-10-27T22:06:00Z"), { ...sch, lastCloseDate: "2026-10-28" }, openedAt), null, "not owed again once recorded");
       assert.equal(closeOwed(new Date("2026-10-27T22:06:00Z"), { ...sch, lastCloseDate: "2026-10-28" }, Date.parse("2026-10-27T22:05:30Z")), null, "the new day is left alone");

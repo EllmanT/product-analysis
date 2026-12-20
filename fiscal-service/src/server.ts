@@ -126,7 +126,7 @@ export function createApp(deps: ServerDeps): Server {
         if (what === "schedule" && req.method === "PUT") {
           const b = await readJson(req);
           const weekdays = Array.isArray(b["weekdays"]) ? (b["weekdays"] as unknown[]).filter((x): x is number => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 7) : [];
-          return send(res, 200, { success: true, data: await deps.registry.setSchedule(id, { enabled: b["enabled"] === true, openTime: str(b["openTime"], "openTime"), closeTime: str(b["closeTime"], "closeTime"), timezone: str(b["timezone"], "timezone"), weekdays }) });
+          return send(res, 200, { success: true, data: await deps.registry.setSchedule(id, { enabled: b["enabled"] === true, openTime: str(b["openTime"], "openTime"), closeTime: str(b["closeTime"], "closeTime"), timezone: str(b["timezone"], "timezone"), weekdays, autoOpen: b["autoOpen"] !== false, autoClose: b["autoClose"] !== false, ...(Array.isArray(b["closeWeekdays"]) ? { closeWeekdays: (b["closeWeekdays"] as unknown[]).filter((x): x is number => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 7) } : {}) }) });
         }
         const engine = await deps.manager.get(id);
         if (what === "receipts" && req.method === "POST" && !e[3]) {

@@ -104,10 +104,19 @@ export function isFiscalSlip(sale: SlipSale): boolean {
   return sale.status === "FISCALISED" && !!sale.fiscal?.verificationCode;
 }
 
-const row = (k: string, v: string) =>
-  v ? `<div class="kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>` : "";
+/** One "Label: value" line. The label column is fixed so every value starts at the same place, as on the Epson slip. */
+const kv = (k: string, v: string | number | null | undefined) =>
+  `<div class="kv"><span>${esc(k)}</span><span class="v">${esc(v ?? "")}</span></div>`;
 
-/** The slip content without the surrounding document (used inside the email too). */
+/** The default footer when a branch has none of its own. */
+const DEFAULT_FOOTER = ["Thank you for your business"];
+
+/**
+ * The slip content without the surrounding document (used inside the email too).
+ * Order, labels and sizes follow "EpsonSlipamanat-latest 29-10-26 - new.rdlc": heading, branch block, VAT and TIN,
+ * the document references, the customer, the lines, the totals, the VAT table, then the footer, the verification
+ * block and the QR code last.
+ */
 export function slipBodyHtml(
   sale: SlipSale,
   branch: SlipBranch,
@@ -139,17 +148,19 @@ export function slipBodyHtml(
       (l) => `
       <div class="item">
         <div class="name">${esc(l.description)}</div>
-        <div class="calc"><span>${esc(qty(l.quantity))} x ${esc(money(l.unitPrice))}</span><b>${esc(money(l.lineTotalIncl))}</b></div>
+        <div class="cols"><span></span><span>${esc(qty(l.quantity))}</span><span>${esc(money(l.unitPrice))}</span><span>${esc(money(l.vatAmount))}</span><span>${esc(money(l.lineTotalIncl))}</span></div>
       </div>`
     )
     .join("");
 
-  const vatRows = [...vatGroups.entries()]
-    .map(
-      ([pct, g]) =>
-        `<tr><td>${esc(pct.toFixed(2))}</td><td>${esc(money(g.net))}</td><td>${esc(money(g.vat))}</td><td>${esc(money(g.gross))}</td></tr>`
-    )
+  const groups = [...vatGroups.entries()];
+  const vatTotals = groups.map(([pct, g]) => kv(`VAT ${pct.toFixed(2)}%:`, money(g.vat))).join("");
+  const vatRows = groups
+    .map(([pct, g]) => `<div class="vcols"><span>${esc(pct.toFixed(2))}</span><span>${esc(money(g.net))}</span><span>${esc(money(g.vat))}</span><span>${esc(money(g.gross))}</span></div>`)
     .join("");
+
+  const footer = (branch.footerLines?.length ? branch.footerLines : DEFAULT_FOOTER).map((l) => `<div>${esc(l) || "&nbsp;"}</div>`).join("");
+  const customerRef = (fiscal ? sale.invoiceNumber : sale.provisionalNumber) ?? "";
 
   return `
   <div class="slip">
@@ -165,50 +176,63 @@ export function slipBodyHtml(
           : `<div class="warn">NOT A FISCAL TAX INVOICE<br/>A fiscal invoice will follow</div>`
     }
     <div class="co">
-      <b>${esc(branch.companyName)}</b>
+      ${branch.companyName ? `<div>${esc(branch.companyName)}</div>` : ""}
       ${branch.branchName ? `<div>${esc(branch.branchName)}</div>` : ""}
       ${branch.address ? `<div>${esc(branch.address)}</div>` : ""}
-      ${branch.phone ? `<div>Tel: ${esc(branch.phone)}</div>` : ""}
       ${branch.email ? `<div>${esc(branch.email)}</div>` : ""}
-      ${branch.tin ? `<div>TIN: ${esc(branch.tin)}</div>` : ""}
-      ${branch.vatNumber ? `<div>VAT No: ${esc(branch.vatNumber)}</div>` : ""}
+      ${branch.phone ? `<div>${esc(branch.phone)}</div>` : ""}
+    </div>
+    <div class="block">
+      ${kv("VAT Number:", branch.vatNumber)}
+      ${kv("TIN Number:", branch.tin)}
+    </div>
+    <div class="block">
+      ${kv("Customer reference:", customerRef)}
+      ${fiscal ? kv("Device ID:", f.deviceId) : ""}
+      ${fiscal ? kv(credit ? "Credit Note No:" : "Invoice No:", f.receiptGlobalNo) : ""}
+      ${fiscal && f.fiscalDayNo != null ? kv("Fiscal Day:", f.fiscalDayNo) : ""}
+      ${kv("Customer Name:", b.registerName || "CASH SALE")}
+      ${kv("Customer TIN:", b.tin)}
+      ${kv("Customer VAT:", b.vatNumber)}
+      ${kv("Customer Email:", b.email)}
+      ${kv("Customer Tel:", b.phone)}
+      ${kv("Customer Address:", [b.address, b.city].filter(Boolean).join(", "))}
+      ${kv("Date:", fiscal && f.receiptDate ? formatDeviceDate(f.receiptDate) : formatDate(sale.soldAt))}
     </div>
     <hr/>
-    ${row("Customer", b.registerName || "CASH SALE")}
-    ${row("Customer TIN", b.tin ?? "")}
-    ${row("Customer VAT", b.vatNumber ?? "")}
-    ${row("Address", b.address ?? "")}
-    <hr/>
-    ${fiscal ? row(credit ? "Credit note No" : "Invoice No", f.receiptGlobalNo ?? "") : ""}
-    ${credit ? row("Original invoice", sale.originalNumber ?? "") : ""}
-    ${credit ? row("Reason", sale.creditReason ?? "") : ""}
-    ${row("Customer reference", (fiscal ? sale.invoiceNumber : sale.provisionalNumber) ?? "")}
-    ${row("Date", fiscal && f.receiptDate ? formatDeviceDate(f.receiptDate) : formatDate(sale.soldAt))}
-    ${fiscal && f.fiscalDayNo != null ? row("Fiscal Day", String(f.fiscalDayNo)) : ""}
-    ${fiscal ? row("Device ID", f.deviceId ?? "") : ""}
-    ${fiscal ? row("Serial No", f.deviceSerialNumber ?? "") : ""}
-    ${row("Currency", sale.currency)}
-    <hr/>
-    <div class="head"><span>Description</span><span>Total (incl)</span></div>
-    ${items}
-    <hr/>
-    <table class="vat"><thead><tr><th>VAT%</th><th>Net Amt</th><th>VAT</th><th>Amount</th></tr></thead><tbody>${vatRows}</tbody></table>
-    <div class="total"><span>${credit ? "TOTAL CREDIT" : "TOTAL"} ${esc(sale.currency)}</span><b>${esc(money(sale.totalAmount))}</b></div>
-    ${row("Payment", sale.paymentMethod)}
     ${
-      fiscal
-        ? `<hr/>
-    <div class="center">Verification Code</div>
-    <div class="code">${esc(f.verificationCode)}</div>
-    <div class="center small">You can verify manually at</div>
-    <div class="center small link">${esc(f.verificationLink)}</div>
-    ${opts.qrDataUrl ? `<img class="qr" src="${opts.qrDataUrl}" alt="QR" />` : ""}`
+      credit
+        ? `<div class="credit">
+      <div class="credit-h">Credit note for invoice</div>
+      <div>Invoice No: ${esc(sale.originalNumber ?? "")}</div>
+      ${sale.creditReason ? `<div>Reason: ${esc(sale.creditReason)}</div>` : ""}
+      ${fiscal && f.deviceSerialNumber ? `<div>Serial No: ${esc(f.deviceSerialNumber)}</div>` : ""}
+    </div><hr class="solid"/>`
         : ""
     }
+    <div class="cols head"><span>Description</span><span>Qty</span><span>Price</span><span>VAT</span><span>Total(incl)</span></div>
+    ${items}
+    <div class="block">
+      ${vatTotals}
+      ${kv("Total:", money(sale.totalAmount))}
+      ${kv("Currency:", sale.currency)}
+    </div>
     <hr/>
-    <div class="center">${(branch.footerLines?.length ? branch.footerLines : ["Thank you for your business"])
-      .map((l) => `<div>${esc(l)}</div>`)
-      .join("")}</div>
+    <div class="vcols vhead"><span>VAT%</span><span>Net Amt</span><span>VAT</span><span>Amount</span></div>
+    ${vatRows}
+    <div class="foot">
+      ${footer}
+      ${
+        fiscal
+          ? `<div class="gap"></div>
+      <div>You can verify manually at</div>
+      <div class="link">${esc(f.verificationLink)}</div>
+      <div>Verification Code</div>
+      <div class="code">${esc(f.verificationCode)}</div>
+      ${opts.qrDataUrl ? `<img class="qr" src="${opts.qrDataUrl}" alt="QR" />` : ""}`
+          : ""
+      }
+    </div>
   </div>`;
 }
 
@@ -216,32 +240,32 @@ export const SLIP_CSS = `
   @page { size: 80mm auto; margin: 0; }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #fff; color: #000; }
-  body { font-family: "Segoe UI", Arial, Helvetica, sans-serif; font-size: 11px; line-height: 1.35; }
-  .slip { width: 72mm; margin: 0 auto; padding: 3mm 0 6mm; font-variant-numeric: tabular-nums; }
+  body { font-family: Arial, Helvetica, sans-serif; font-size: 9.9pt; line-height: 1.3; }
+  .slip { width: 72mm; margin: 0 auto; padding: 3mm 0 6mm; }
   .logo { display: block; max-width: 40mm; max-height: 18mm; margin: 0 auto 2mm; }
-  .title { text-align: center; font-weight: 700; font-size: 14px; letter-spacing: .02em; margin: 1mm 0; }
-  .warn { text-align: center; font-weight: 700; font-size: 10px; border: 1px solid #000; padding: 1mm; margin: 1mm 0 2mm; }
-  .dup { text-align: center; font-weight: 700; font-size: 10px; letter-spacing: .12em; margin-bottom: 1mm; }
-  .co { text-align: center; }
-  .co b { font-size: 12px; }
-  hr { border: 0; border-top: 1px dashed #000; margin: 2mm 0; }
-  .kv { display: flex; justify-content: space-between; gap: 3mm; }
-  .kv span { flex: none; }
-  .kv b { font-weight: 600; text-align: right; word-break: break-all; }
-  .head { display: flex; justify-content: space-between; font-weight: 700; }
-  .item { margin: 1mm 0; }
-  .item .name { font-weight: 600; word-break: break-word; }
-  .item .calc { display: flex; justify-content: space-between; }
-  table.vat { width: 100%; border-collapse: collapse; font-size: 10px; }
-  table.vat th { text-align: right; font-weight: 700; border-bottom: 1px solid #000; }
-  table.vat td { text-align: right; }
-  table.vat th:first-child, table.vat td:first-child { text-align: left; }
-  .total { display: flex; justify-content: space-between; font-size: 15px; font-weight: 700; margin-top: 2mm; }
-  .center { text-align: center; }
-  .small { font-size: 10px; }
-  .link { word-break: break-all; }
-  .code { text-align: center; font-weight: 700; font-size: 14px; letter-spacing: .06em; margin: 1mm 0; }
-  .qr { display: block; width: 34mm; height: 34mm; margin: 2mm auto 0; image-rendering: pixelated; }
+  .title { text-align: center; font-weight: 700; font-size: 12.6pt; margin: 1mm 0 2mm; }
+  .warn { text-align: center; font-weight: 700; font-size: 8.1pt; border: 1px solid #000; padding: 1mm; margin: 1mm 0 2mm; }
+  .dup { text-align: center; font-weight: 700; font-size: 8.1pt; letter-spacing: .12em; margin-bottom: 1mm; }
+  .co { text-align: center; margin-bottom: 2mm; }
+  .block { margin: 1mm 0; }
+  .kv { display: grid; grid-template-columns: 35mm 1fr; column-gap: 1mm; }
+  .kv .v { word-break: break-all; }
+  hr { border: 0; border-top: 1px dashed #000; margin: 1.5mm 0; }
+  hr.solid { border-top-style: solid; }
+  .credit { font-size: 6.3pt; margin: 1mm 0; }
+  .credit-h { font-weight: 700; text-align: center; }
+  .cols { display: grid; grid-template-columns: 16mm 10mm 15mm 13mm 18mm; }
+  .cols.head { font-size: 8.1pt; margin-top: 1mm; }
+  .item { margin: 1.5mm 0; }
+  .item .name { word-break: break-word; }
+  .vcols { display: grid; grid-template-columns: 14mm 20mm 17mm 21mm; }
+  .vcols span { text-align: left; }
+  .vhead { margin-top: 1mm; }
+  .foot { text-align: center; font-size: 6.5pt; line-height: 1.7; margin-top: 3mm; }
+  .foot .gap { height: 2mm; }
+  .foot .link { word-break: break-all; }
+  .foot .code { font-size: 6.5pt; }
+  .qr { display: block; width: 30mm; height: 30mm; margin: 0 auto; image-rendering: pixelated; }
 `;
 
 /** A full printable document. */

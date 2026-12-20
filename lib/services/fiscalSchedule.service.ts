@@ -15,6 +15,7 @@ import {
   setLastAutoCloseDate,
   setLastAutoOpenDate,
 } from "@/lib/services/fiscalSettings.service";
+import { syncSchedulesToService } from "@/lib/services/fiscalServiceDevices.service";
 import { sendFiscalAlertOnce } from "@/lib/services/fiscalAlerts.service";
 import { checkFiscalDayStatus } from "@/lib/services/zimraFiscal.service";
 import {
@@ -306,7 +307,14 @@ export async function openDayForWaitingSales(deviceKey: string, now = correctedN
  */
 export async function runFiscalScheduleTick(): Promise<ScheduleTickResult> {
   // With the fiscal service in charge it opens and closes days on its own schedule; two schedulers would fight.
-  if (fiscalBackend() === "service") return { closed: false, opened: false, messages: ["Fiscal days are opened and closed by the fiscal service"] };
+  // Each minute it also checks the service holds the schedule set here (a replaced or restored service database would not).
+  if (fiscalBackend() === "service") {
+    const sync = await syncSchedulesToService();
+    const messages = ["Fiscal days are opened and closed by the fiscal service"];
+    if (sync.pushed.length) messages.push(`Sent the schedule to the fiscal service for: ${sync.pushed.join(", ")}`);
+    for (const e of sync.errors) messages.push(`Schedule not sent: ${e}`);
+    return { closed: false, opened: false, messages };
+  }
   // ZIMRA's time, not ours, decides when a day opens or closes: a drifting server clock must not cause close errors.
   const now = correctedNow();
 

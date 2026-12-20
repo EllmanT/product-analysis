@@ -7,7 +7,7 @@ import { MongoClient, type Db } from "mongodb";
 import { FetchTransport } from "../src/core/fetch-transport.js";
 import { DeviceRegistry, type GatewayVerifier } from "../src/devices/registry.js";
 import { EngineManager } from "../src/engine/manager.js";
-import { Scheduler } from "../src/engine/scheduler.js";
+import { Scheduler, closeOwed } from "../src/engine/scheduler.js";
 import { SecretBox } from "../src/security/secret-box.js";
 import { createApp } from "../src/server.js";
 import { FakeGateway } from "../src/testing/fake-gateway.js";
@@ -170,6 +170,57 @@ describe("service: HTTP API and scheduler over real engines", { skip: !have }, (
       ev = (await scheduler.tick()).filter((e) => e.deviceId === d.deviceId);
       assert.ok(ev[0]!.ok && ev[0]!.step === "open");
       assert.equal(gw.devices.get(d.deviceId)!.days.length, 2, "a second fiscal day");
+    });
+
+    it("auto open and auto close are separate switches, and the close has its own weekdays", async () => {
+      // Only closing: a day opened by hand is closed at the close time, nothing is opened by the schedule.
+      const c = await addDevice("Close only");
+      assert.equal((await api("PUT", `/v1/devices/${c.key}/schedule`, { enabled: true, autoOpen: false, autoClose: true, openTime: "08:00", closeTime: "17:00", timezone: "Africa/Harare", weekdays: [] })).status, 200);
+      let now = new Date("2026-10-26T06:30:00Z"); // 08:30, Monday
+      const scheduler = new Scheduler({ registry, manager, now: () => now, retryEveryMs: 1 });
+      assert.deepEqual((await scheduler.tick()).filter((e) => e.deviceId === c.deviceId), [], "auto open is off: the day is not opened");
+      assert.equal(gw.devices.get(c.deviceId)!.status, "FiscalDayClosed");
+      assert.equal((await api("POST", `/v1/devices/${c.key}/day/open`, {})).status, 200);
+      now = new Date("2026-10-26T15:00:30Z");
+      let ev = (await scheduler.tick()).filter((e) => e.deviceId === c.deviceId);
+      assert.ok(ev[0]?.ok && ev[0].step === "close", JSON.stringify(ev));
+
+      // Only opening: the day is opened and then left alone at the close time.
+      const o = await addDevice("Open only");
+      assert.equal((await api("PUT", `/v1/devices/${o.key}/schedule`, { enabled: true, autoOpen: true, autoClose: false, openTime: "08:00", closeTime: "17:00", timezone: "Africa/Harare", weekdays: [] })).status, 200);
+      now = new Date("2026-10-27T06:00:30Z");
+      ev = (await scheduler.tick()).filter((e) => e.deviceId === o.deviceId);
+      assert.ok(ev[0]?.ok && ev[0].step === "open", JSON.stringify(ev));
+      now = new Date("2026-10-27T15:30:00Z");
+      assert.deepEqual((await scheduler.tick()).filter((e) => e.deviceId === o.deviceId), [], "auto close is off: the day stays open");
+      assert.equal(gw.devices.get(o.deviceId)!.status, "FiscalDayOpened");
+
+      // Closing only on weekdays Mon-Fri: a Saturday close is not owed, the Monday one is.
+      const w = await addDevice("Weekday close");
+      assert.equal((await api("PUT", `/v1/devices/${w.key}/schedule`, { enabled: true, autoOpen: false, autoClose: true, openTime: "08:00", closeTime: "17:00", timezone: "Africa/Harare", weekdays: [], closeWeekdays: [1, 2, 3, 4, 5] })).status, 200);
+      assert.equal((await api("POST", `/v1/devices/${w.key}/day/open`, {})).status, 200);
+      now = new Date("2026-10-31T15:30:00Z"); // Saturday 17:30
+      assert.deepEqual((await scheduler.tick()).filter((e) => e.deviceId === w.deviceId), [], "no close on a Saturday");
+      now = new Date("2026-11-02T15:30:00Z"); // Monday 17:30
+      ev = (await scheduler.tick()).filter((e) => e.deviceId === w.deviceId);
+      assert.ok(ev[0]?.ok && ev[0].step === "close", JSON.stringify(ev));
+    });
+
+    it("a midnight close with a 00:05 open: opens at 00:05 and the close is owed at 00:00 every night", async () => {
+      const d = await addDevice("Midnight");
+      assert.equal((await api("PUT", `/v1/devices/${d.key}/schedule`, { enabled: true, openTime: "00:05", closeTime: "00:00", timezone: "Africa/Harare", weekdays: [] })).status, 200);
+      // The open: just after 00:05 the day opens (the engine stamps real time, so only the open step is read here).
+      const scheduler = new Scheduler({ registry, manager, now: () => new Date("2026-10-26T22:06:00Z"), retryEveryMs: 1 }); // 00:06 on the 27th
+      const ev = (await scheduler.tick()).filter((e) => e.deviceId === d.deviceId);
+      assert.ok(ev.some((e) => e.ok && e.step === "open"), `opens just after midnight: ${JSON.stringify(ev)}`);
+      assert.equal(gw.devices.get(d.deviceId)!.days.length, 1);
+      // The close: not owed during the day, owed from 00:00 the next night, not owed again once recorded.
+      const sch = { enabled: true, openTime: "00:05", closeTime: "00:00", timezone: "Africa/Harare", weekdays: [] as number[] };
+      const openedAt = Date.parse("2026-10-26T22:06:30Z");
+      assert.equal(closeOwed(new Date("2026-10-27T10:00:00Z"), sch, openedAt), null, "nothing owed during the day");
+      assert.deepEqual(closeOwed(new Date("2026-10-27T22:00:30Z"), sch, openedAt), { dueDate: "2026-10-28" }, "owed at midnight");
+      assert.equal(closeOwed(new Date("2026-10-27T22:06:00Z"), { ...sch, lastCloseDate: "2026-10-28" }, openedAt), null, "not owed again once recorded");
+      assert.equal(closeOwed(new Date("2026-10-27T22:06:00Z"), { ...sch, lastCloseDate: "2026-10-28" }, Date.parse("2026-10-27T22:05:30Z")), null, "the new day is left alone");
     });
 
     it("a close that cannot finish is retried later, not every tick, and succeeds once the cause is gone", async () => {

@@ -33,6 +33,12 @@ export interface DeviceSchedule {
   timezone: string;
   /** ISO weekdays (1 = Monday) the schedule runs on; empty means every day. */
   weekdays: number[];
+  /** Open the day by itself. Absent means yes. */
+  autoOpen?: boolean;
+  /** Close the day by itself. Absent means yes. A day left open near ZIMRA's limit is still recovered. */
+  autoClose?: boolean;
+  /** ISO weekdays the close runs on; absent means the same as `weekdays`. */
+  closeWeekdays?: number[];
   /** Markers written only when the step succeeded, so a failure is retried. */
   lastOpenDate?: string;
   lastCloseDate?: string;

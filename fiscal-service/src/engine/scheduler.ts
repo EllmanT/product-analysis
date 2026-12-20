@@ -59,7 +59,8 @@ export function closeOwed(now: Date, s: DeviceSchedule, openedAt?: number): { du
     dueDate = localParts(new Date(now.getTime() - 86_400_000), s.timezone).date;
     dueDow = ((dow + 5) % 7) + 1;
   }
-  if (s.weekdays.length && !s.weekdays.includes(dueDow)) return null;
+  const closeDays = s.closeWeekdays ?? s.weekdays;
+  if (closeDays.length && !closeDays.includes(dueDow)) return null;
   if ((s.lastCloseDate ?? "") >= dueDate) return null;
   // Without knowing when the day opened, a close owed from before midnight could hit a day opened this morning.
   if (openedAt === undefined && dueDate !== date) return null;
@@ -139,7 +140,11 @@ export class Scheduler {
     }
 
     // Open: from the open time until the close time, once a day.
-    if (openToday && hm >= s.openTime && hm < s.closeTime && s.lastOpenDate !== date && !st.dayOpen && !this.reopen.has(d.id) && this.due(`${d.id}:open:${date}`)) {
+    const autoOpen = s.autoOpen !== false;
+    // A close time at or before the open time (the usual 00:00 close with a 00:05 open) means the day is closed after
+    // midnight, so the open window runs to the end of the day.
+    const overnight = s.closeTime <= s.openTime;
+    if (autoOpen && openToday && hm >= s.openTime && (overnight || hm < s.closeTime) && s.lastOpenDate !== date && !st.dayOpen && !this.reopen.has(d.id) && this.due(`${d.id}:open:${date}`)) {
       try {
         const r = await engine.openDay();
         await this.deps.registry.markScheduleRun(d.id, "open", date);
@@ -148,7 +153,7 @@ export class Scheduler {
       } catch (e) {
         events.push({ deviceId: d.deviceId, step: "open", ok: false, message: msg(e) });
       }
-    } else if (openToday && hm >= s.openTime && s.lastOpenDate !== date && st.dayOpen) {
+    } else if (autoOpen && openToday && hm >= s.openTime && s.lastOpenDate !== date && st.dayOpen) {
       // Already open (opened by hand or adopted): nothing to do, but do not try again today.
       await this.deps.registry.markScheduleRun(d.id, "open", date);
     }
@@ -156,7 +161,7 @@ export class Scheduler {
     // Close: owed from the close time on until it is recorded, even after midnight, only if a day is open.
     let closedNow = false;
     let attemptedClose = false;
-    const owed = st.dayOpen ? closeOwed(now, s, st.dayOpenedAt) : null;
+    const owed = st.dayOpen && s.autoClose !== false ? closeOwed(now, s, st.dayOpenedAt) : null;
     if (owed) {
       const key = `${d.id}:close:${owed.dueDate}`;
       if (!this.gaveUp.has(key) && this.due(key)) {

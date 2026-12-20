@@ -10,13 +10,16 @@ import PosSale from "@/database/posSale.model";
 import {
   FiscalServiceRefused,
   engineStatus,
+  fiscalBackend,
   getReceipt,
   getServiceDevice,
   listServiceDevices,
   registerServiceDevice,
   replaceServiceCertificate,
   serviceDeviceStatus,
+  setServiceSchedule,
   type ServiceDevice,
+  type ServiceSchedule,
 } from "@/lib/fiscal/client";
 import dbConnect from "@/lib/mongoose";
 import { DeviceConfigError, getCentralDeviceId, getFiscalDeviceSafe, resolveServiceDeviceId, saveDeviceIdentity, setCentralDeviceId } from "@/lib/services/fiscalDevice.service";
@@ -58,6 +61,7 @@ export async function pushCertificateToService(id: string, certificatePem: strin
     }
   }
   await remember(id, svc);
+  await syncSchedulesToService().catch(() => undefined); // a device new to this service has no schedule yet
   return svc;
 }
 
@@ -171,4 +175,87 @@ export async function setCentralDevice(id: string | null, opts: { force?: boolea
 
   await setCentralDeviceId(id);
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// The fiscal day schedule. With FISCAL_BACKEND=service the fiscal service opens and closes the days, so it must hold
+// the schedule the admin set here. A day left open is the one failure that needs ZIMRA's own staff to undo, so this
+// is pushed on every change and checked again every minute (a restored or replaced service database loses it).
+// ---------------------------------------------------------------------------
+
+type ScheduleFields = {
+  autoScheduleEnabled?: boolean;
+  autoOpenEnabled?: boolean;
+  autoCloseEnabled?: boolean;
+  openTime?: string;
+  closeTime?: string;
+  timezone?: string;
+  openWeekdays?: number[];
+  closeWeekdays?: number[];
+};
+
+const everyDay = (d?: number[]) => (d && d.length < 7 ? [...d].sort((a, b) => a - b) : []);
+
+/** The service's schedule for a device, from the settings of the device (or of the central device). */
+export function serviceScheduleFrom(src: ScheduleFields, deviceActive: boolean): ServiceSchedule {
+  const autoOpen = src.autoOpenEnabled === true;
+  const autoClose = src.autoCloseEnabled === true;
+  return {
+    enabled: deviceActive && src.autoScheduleEnabled === true && (autoOpen || autoClose),
+    autoOpen,
+    autoClose,
+    openTime: src.openTime?.trim() || "00:05",
+    closeTime: src.closeTime?.trim() || "00:00",
+    timezone: src.timezone?.trim() || "Africa/Harare",
+    weekdays: everyDay(src.openWeekdays),
+    closeWeekdays: everyDay(src.closeWeekdays),
+  };
+}
+
+const sameSchedule = (a: ServiceSchedule | undefined, b: ServiceSchedule) =>
+  !!a &&
+  a.enabled === b.enabled &&
+  (a.autoOpen !== false) === b.autoOpen &&
+  (a.autoClose !== false) === b.autoClose &&
+  a.openTime === b.openTime &&
+  a.closeTime === b.closeTime &&
+  a.timezone === b.timezone &&
+  JSON.stringify(everyDay(a.weekdays)) === JSON.stringify(b.weekdays) &&
+  JSON.stringify(everyDay(a.closeWeekdays ?? a.weekdays)) === JSON.stringify(b.closeWeekdays);
+
+/**
+ * Make the service's schedule for every device match the settings on its device record here (the central device too:
+ * with the service its schedule lives on the device an admin made central). Only differences are sent. Never throws.
+ */
+export async function syncSchedulesToService(): Promise<{ pushed: string[]; errors: string[] }> {
+  const out = { pushed: [] as string[], errors: [] as string[] };
+  await dbConnect();
+  const devices = await FiscalDevice.find({ serviceDeviceId: { $exists: true, $nin: [null, ""] } });
+  let known: ServiceDevice[];
+  try {
+    known = await listServiceDevices();
+  } catch (e) {
+    out.errors.push(`The fiscal service could not be asked: ${e instanceof Error ? e.message : String(e)}`);
+    return out;
+  }
+  for (const d of devices) {
+    const sid = String(d.serviceDeviceId);
+    const svc = known.find((k) => k.id === sid);
+    if (!svc) continue; // not in this service (a device that was never moved here): nothing to schedule
+    const want = serviceScheduleFrom(d as unknown as ScheduleFields, d.active !== false);
+    if (sameSchedule(svc.schedule, want)) continue;
+    try {
+      await setServiceSchedule(sid, want);
+      out.pushed.push(d.name);
+    } catch (e) {
+      out.errors.push(`${d.name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return out;
+}
+
+/** The same, for the places that change a device: only when the fiscal service is in use, and never a failure for the caller. */
+export async function syncSchedulesIfService(): Promise<void> {
+  if (fiscalBackend() !== "service") return;
+  await syncSchedulesToService().catch(() => undefined);
 }

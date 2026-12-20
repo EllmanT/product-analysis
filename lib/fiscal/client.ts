@@ -174,6 +174,20 @@ export interface ServiceDevice {
   certDaysLeft: number;
   active: boolean;
   taxPayerName?: string;
+  /** The service opens and closes this device's fiscal day by this schedule. */
+  schedule?: ServiceSchedule;
+}
+
+/** What the service needs to open and close a device's fiscal day by itself. Empty weekday lists mean every day. */
+export interface ServiceSchedule {
+  enabled: boolean;
+  autoOpen: boolean;
+  autoClose: boolean;
+  openTime: string;
+  closeTime: string;
+  timezone: string;
+  weekdays: number[];
+  closeWeekdays: number[];
 }
 
 /** The tenant every StockFlow device is filed under in the service. */
@@ -212,4 +226,9 @@ export async function listServiceDevices(): Promise<ServiceDevice[]> {
 /** Live GetStatus from ZIMRA through the service: proves the certificate works right now. */
 export async function serviceDeviceStatus(serviceDeviceId: string): Promise<Record<string, unknown>> {
   return refusedOrData(await call<Record<string, unknown>>("GET", `/v1/devices/${serviceDeviceId}/status`, undefined, 30_000), "Checking the device with ZIMRA");
+}
+
+/** Give the service the schedule it opens and closes this device's fiscal day by. */
+export async function setServiceSchedule(serviceDeviceId: string, schedule: ServiceSchedule): Promise<ServiceDevice> {
+  return refusedOrData(await call<ServiceDevice>("PUT", `/v1/devices/${serviceDeviceId}/schedule`, schedule, 15_000), "Saving the fiscal day schedule");
 }

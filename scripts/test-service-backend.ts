@@ -444,6 +444,27 @@ async function main() {
   process.env.CRON_SECRET = saved.cron;
   process.env.FISCAL_SERVICE_TOKEN = saved.token;
 
+  console.log("14. The schedule set in the app reaches the fiscal service, and is put back if the service loses it");
+  {
+    const { syncSchedulesToService, serviceScheduleFrom } = await import("@/lib/services/fiscalServiceDevices.service");
+    const { getServiceDevice, setServiceSchedule } = await import("@/lib/fiscal/client");
+    await FiscalDevice.updateOne({ _id: appDevice._id }, { $set: { autoScheduleEnabled: true, autoOpenEnabled: true, autoCloseEnabled: true, openTime: "00:05", closeTime: "00:00", timezone: "Africa/Harare", openWeekdays: [1, 2, 3, 4, 5, 6, 7], closeWeekdays: [1, 2, 3, 4, 5] } });
+    const sid = String((await FiscalDevice.findById(appDevice._id))?.serviceDeviceId);
+    const before = await getServiceDevice(sid);
+    check(before?.schedule?.enabled !== true, "the service starts with no schedule for the device", before?.schedule);
+    const r1 = await syncSchedulesToService();
+    const got = (await getServiceDevice(sid))?.schedule;
+    check(r1.errors.length === 0 && r1.pushed.length >= 1, "the sync sends it", r1);
+    check(got?.enabled === true && got.autoOpen !== false && got.autoClose !== false && got.openTime === "00:05" && got.closeTime === "00:00" && got.timezone === "Africa/Harare", "the service holds the open and close times", got);
+    check(JSON.stringify(got?.weekdays) === "[]" && JSON.stringify(got?.closeWeekdays) === "[1,2,3,4,5]", "every day to open, Monday to Friday to close", got);
+    check((await syncSchedulesToService()).pushed.length === 0, "nothing is sent again when nothing changed");
+    await setServiceSchedule(sid, serviceScheduleFrom({ autoScheduleEnabled: false }, true)); // the service loses it
+    check((await syncSchedulesToService()).pushed.length === 1 && (await getServiceDevice(sid))?.schedule?.enabled === true, "a schedule the service lost is put back by the next check");
+    check(serviceScheduleFrom({ autoScheduleEnabled: true, autoCloseEnabled: true, closeTime: "00:00" }, false).enabled === false, "a switched-off device is never scheduled");
+    await FiscalDevice.updateOne({ _id: appDevice._id }, { $set: { autoScheduleEnabled: false } });
+    await syncSchedulesToService();
+  }
+
   await manager.shutdown();
   await new Promise<void>((r) => server.close(() => r()));
   await gw.stop();

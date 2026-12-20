@@ -76,7 +76,7 @@ export async function checkSlip(r: EvidenceRenderer, input: SlipCheckInput): Pro
   // Lines and totals.
   for (const l of sale.lines) {
     add(`slip shows line "${l.description.slice(0, 40)}"`, has(l.description));
-    add(`slip shows the line figures ${qty(l.quantity)} x ${money(l.unitPrice)} = ${money(l.lineTotalIncl)}`, has(`${qty(l.quantity)} x ${money(l.unitPrice)}`) && has(money(l.lineTotalIncl)));
+    add(`slip shows the line figures ${qty(l.quantity)} x ${money(l.unitPrice)}, VAT ${money(l.vatAmount)}, total ${money(l.lineTotalIncl)}`, has(qty(l.quantity)) && has(money(l.unitPrice)) && has(money(l.vatAmount)) && has(money(l.lineTotalIncl)));
   }
   add(`slip shows the total ${money(sale.totalAmount)}`, has(money(sale.totalAmount)));
   const sumIncl = sale.lines.reduce((t, l) => t + l.lineTotalIncl, 0);
@@ -94,7 +94,8 @@ export async function checkSlip(r: EvidenceRenderer, input: SlipCheckInput): Pro
     const f = sale.fiscal!;
     add("slip shows the verification code", has(f.verificationCode));
     add("slip shows the device id", has(f.deviceId));
-    if (f.deviceSerialNumber) add("slip shows the device serial number", has(f.deviceSerialNumber));
+    // The Epson layout prints the device serial number on credit notes only.
+    if (credit && f.deviceSerialNumber) add("credit note shows the device serial number", has(f.deviceSerialNumber));
     if (f.receiptGlobalNo) add("slip shows the receipt number", has(String(f.receiptGlobalNo)));
     decoded = qrs.texts[0] ?? null;
     add("QR code can be read from the slip", !!decoded);

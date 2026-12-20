@@ -1,3 +1,4 @@
+import { syncSchedulesIfService } from "@/lib/services/fiscalServiceDevices.service";
 import { NextResponse } from "next/server";
 
 import { auth } from "@/auth";
@@ -27,7 +28,9 @@ export async function PATCH(request: Request, { params }: Ctx) {
     if (!parsed.success) {
       return NextResponse.json({ success: false, message: parsed.error.issues[0]?.message ?? "Invalid device" }, { status: 400 });
     }
-    return NextResponse.json({ success: true, data: await updateFiscalDevice((await params).id, parsed.data) });
+    const data = await updateFiscalDevice((await params).id, parsed.data);
+    await syncSchedulesIfService(); // with the fiscal service, the schedule must reach the service
+    return NextResponse.json({ success: true, data });
   } catch (error) {
     return deviceError(error, "Failed to update device");
   }

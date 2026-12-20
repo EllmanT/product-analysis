@@ -6,6 +6,7 @@ import { auth } from "@/auth";
 import PosSale from "@/database/posSale.model";
 import { resolvePosScope } from "@/lib/auth/pos-scope";
 import dbConnect from "@/lib/mongoose";
+import { retryTransient } from "@/lib/retryTransient";
 import { processPendingInvoiceEmail } from "@/lib/services/posInvoiceEmail.service";
 import { createPosSale, followUpQueuedSale, PosError, todayInTz } from "@/lib/services/posSale.service";
 
@@ -64,7 +65,12 @@ export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {
-    const session = await auth();
+    // A one-off connection hiccup (many tills connecting at once) must not show the cashier an error.
+    let session = await auth();
+    for (let i = 0; i < 2 && !session?.user; i++) {
+      await new Promise((r) => setTimeout(r, 300));
+      session = await auth();
+    }
     const parsedBody = CreateSchema.safeParse(await request.json().catch(() => null));
     if (!parsedBody.success) {
       return NextResponse.json(
@@ -74,15 +80,17 @@ export async function POST(request: Request) {
     }
     const body = parsedBody.data;
 
-    const scoped = await resolvePosScope(session, body.branchId);
+    const scoped = await retryTransient(() => resolvePosScope(session, body.branchId));
     if (!scoped.ok) return scoped.response;
     const { scope } = scoped;
     if (!scope.branchId) {
       return NextResponse.json({ success: false, message: "branchId is required" }, { status: 400 });
     }
 
-    const sale = await createPosSale({
-      branchId: scope.branchId,
+    // Safe to repeat: the idempotency key makes a second attempt return the first sale.
+    const branchId = scope.branchId;
+    const sale = await retryTransient(() => createPosSale({
+      branchId,
       cashierId: scope.userId,
       tillId: body.tillId,
       idempotencyKey: body.idempotencyKey,
@@ -96,7 +104,7 @@ export async function POST(request: Request) {
       offline: body.offline,
       source: body.source,
       emailInvoice: body.emailInvoice,
-    });
+    }));
 
     // Sent in the background so the till is not held up by the PDF and SMTP; the queue retries failures.
     if (sale.emailRequest?.status === "pending") {

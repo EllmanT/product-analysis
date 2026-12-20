@@ -58,7 +58,8 @@
     "verify:ui": "node scripts/verify-ui.cjs",
     "acceptance": "npx tsx scripts/acceptance-run.ts",
     "stress:central": "npx tsx scripts/central-device-stress.ts",
-    "test:slip-checks": "npx tsx scripts/test-slip-checks.ts"
+    "test:slip-checks": "npx tsx scripts/test-slip-checks.ts",
+    "test:retry": "npx tsx scripts/test-retry-transient.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.97.1",
